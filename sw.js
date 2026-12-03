@@ -1,6 +1,7 @@
 // Offline-Cache für die Inventur-App. Bei Änderungen an der App VERSION erhöhen.
-const VERSION = "inventur-v1";
-const FILES = ["./", "index.html", "manifest.webmanifest", "icon-192.png", "icon-512.png"];
+const VERSION = "inventur-v2";
+const FILES = ["./", "index.html", "manifest.webmanifest", "icon-192.png", "icon-512.png",
+  "vendor/barcode-detector.js", "vendor/zxing_reader.wasm"];
 
 self.addEventListener("install", e => {
   e.waitUntil(caches.open(VERSION).then(c => c.addAll(FILES)).then(() => self.skipWaiting()));

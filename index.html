@@ -187,6 +187,9 @@
 
 <input type="file" id="fileIn" accept=".json,application/json" class="hidden">
 
+<!-- Code-Leser für Browser ohne eingebaute Erkennung (iPhone, Firefox): ZXing als WebAssembly, lokal mitgeliefert -->
+<script>window.__nativeBD = window.BarcodeDetector;</script>
+<script src="vendor/barcode-detector.js"></script>
 <script>
 "use strict";
 // ---------------------------------------------------------------- Zustand
@@ -463,19 +466,45 @@ function localDate(d) {
 // ---------------------------------------------------------------- Scanner
 let stream = null, detector = null, scanning = false, torchOn = false;
 
-async function startScan() {
-  if (!("BarcodeDetector" in window)) {
-    alert("Dieser Browser kann keine Codes lesen. Bitte Chrome auf Android verwenden oder die Artikelnummer ins Suchfeld tippen.");
-    return;
+const SCAN_FORMATS = ["qr_code", "code_128", "code_39", "ean_13", "ean_8", "data_matrix"];
+let zxingReady = false;
+
+// Eingebaute Erkennung (Chrome/Android) bevorzugen, sonst der mitgelieferte ZXing-Leser.
+async function makeDetector() {
+  const Native = window.__nativeBD;
+  if (Native) {
+    try {
+      const sup = await Native.getSupportedFormats();
+      if (sup.includes("qr_code")) return new Native({ formats: SCAN_FORMATS.filter(f => sup.includes(f)) });
+    } catch (e) { /* weiter mit ZXing */ }
   }
+  const api = window.BarcodeDetectionAPI;
+  if (!api) throw new Error("Code-Leser nicht geladen");
+  if (!zxingReady) {
+    await api.prepareZXingModule({
+      overrides: {
+        locateFile: (path, prefix) => path.endsWith(".wasm")
+          ? new URL("vendor/" + path, location.href).href : prefix + path,
+      },
+      fireImmediately: true,
+    });
+    zxingReady = true;
+  }
+  return new api.BarcodeDetector({ formats: SCAN_FORMATS });
+}
+
+async function startScan() {
   if (!navigator.mediaDevices || !window.isSecureContext) {
     alert("Kamera nur über https:// verfügbar.");
     return;
   }
   try {
-    const want = ["qr_code", "code_128", "code_39", "ean_13", "ean_8", "data_matrix"];
-    const supported = await BarcodeDetector.getSupportedFormats();
-    detector = new BarcodeDetector({ formats: want.filter(f => supported.includes(f)) });
+    detector = await makeDetector();
+  } catch (err) {
+    alert("Code-Leser konnte nicht gestartet werden: " + err.message + "\nBitte Artikelnummer ins Suchfeld tippen.");
+    return;
+  }
+  try {
     stream = await navigator.mediaDevices.getUserMedia({
       video: { facingMode: { ideal: "environment" }, width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false,
     });
