@@ -1,0 +1,614 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1f4e79">
+<title>Inventur</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<style>
+  :root {
+    --bg: #f3f5f8; --card: #fff; --ink: #1b2430; --muted: #5e6b7a; --line: #dde3ea;
+    --brand: #1f4e79; --brand-ink: #fff; --ok: #1e7b45; --ok-bg: #e5f4ea;
+    --warn: #9a5b00; --warn-bg: #fff3dc; --bad: #b3261e; --bad-bg: #fde8e6;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; height: 100%; }
+  body { font: 16px/1.35 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: var(--ink); background: var(--bg); }
+  button { font: inherit; border: 0; border-radius: 10px; padding: 12px 16px; background: var(--line); color: var(--ink); cursor: pointer; }
+  button.primary { background: var(--brand); color: var(--brand-ink); font-weight: 600; }
+  button.ghost { background: transparent; color: var(--brand); padding: 8px 10px; }
+  button:disabled { opacity: .45; }
+  input, textarea { font: inherit; width: 100%; padding: 12px; border: 1px solid var(--line); border-radius: 10px; background: #fff; color: var(--ink); }
+  input:focus, textarea:focus { outline: 2px solid var(--brand); outline-offset: -1px; }
+  .hidden { display: none !important; }
+
+  header { position: sticky; top: 0; z-index: 5; background: var(--brand); color: var(--brand-ink); padding: 10px 12px 12px; padding-top: max(10px, env(safe-area-inset-top)); }
+  .top { display: flex; align-items: center; gap: 8px; }
+  .top h1 { font-size: 18px; margin: 0; flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .top button { background: rgba(255,255,255,.15); color: #fff; padding: 8px 12px; }
+  .progress { margin-top: 8px; font-size: 13px; opacity: .95; display: flex; justify-content: space-between; gap: 8px; }
+  .bar { height: 6px; background: rgba(255,255,255,.25); border-radius: 3px; margin-top: 4px; overflow: hidden; }
+  .bar > div { height: 100%; background: #8fd19e; width: 0; transition: width .3s; }
+  .searchrow { display: flex; gap: 8px; margin-top: 10px; }
+  .searchrow input { border: 0; }
+  .scanbtn { background: #fff; color: var(--brand); font-weight: 700; padding: 0 16px; display: flex; align-items: center; gap: 6px; }
+  .filters { display: flex; gap: 6px; padding: 10px 12px 4px; overflow-x: auto; }
+  .filters button { padding: 7px 12px; border-radius: 999px; background: #fff; border: 1px solid var(--line); font-size: 14px; white-space: nowrap; }
+  .filters button.on { background: var(--brand); color: #fff; border-color: var(--brand); }
+
+  main { padding: 0 12px calc(24px + env(safe-area-inset-bottom)); }
+  .group { margin-top: 14px; }
+  .group h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin: 0 4px 6px; display: flex; justify-content: space-between; }
+  .item { background: var(--card); border-radius: 12px; padding: 10px 12px; margin-bottom: 8px; display: grid; grid-template-columns: 1fr auto; gap: 2px 10px; border-left: 5px solid var(--line); cursor: pointer; }
+  .item.done { border-left-color: var(--ok); }
+  .item.diff { border-left-color: var(--warn); }
+  .item .art { font-weight: 700; word-break: break-all; }
+  .item .bez { color: var(--muted); font-size: 14px; grid-column: 1; }
+  .item .lo { font-size: 13px; color: var(--muted); grid-column: 1; }
+  .item .qty { grid-column: 2; grid-row: 1 / span 3; text-align: right; align-self: center; font-size: 14px; color: var(--muted); }
+  .item .qty b { display: block; font-size: 17px; color: var(--ink); }
+  .item.done .qty b { color: var(--ok); }
+  .item.diff .qty b { color: var(--warn); }
+  .empty { text-align: center; color: var(--muted); padding: 40px 16px; }
+
+  /* Zähl-Dialog */
+  .sheet-bg { position: fixed; inset: 0; background: rgba(0,0,0,.45); z-index: 20; display: flex; align-items: flex-end; justify-content: center; }
+  .sheet { background: var(--card); width: 100%; max-width: 560px; border-radius: 18px 18px 0 0; padding: 16px 16px calc(16px + env(safe-area-inset-bottom)); max-height: 94vh; overflow-y: auto; }
+  .sheet .art { font-size: 20px; font-weight: 800; word-break: break-all; }
+  .sheet .bez { color: var(--muted); margin-top: 2px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0; }
+  .chip { background: var(--bg); border-radius: 8px; padding: 6px 10px; font-size: 14px; }
+  .chip b { font-size: 16px; }
+  .banner { border-radius: 10px; padding: 10px 12px; margin: 10px 0; font-size: 14px; }
+  .banner.warn { background: var(--warn-bg); color: var(--warn); }
+  .banner.bad { background: var(--bad-bg); color: var(--bad); }
+  .banner.ok { background: var(--ok-bg); color: var(--ok); }
+  .qtyrow { display: flex; gap: 8px; align-items: stretch; }
+  .qtyrow input { font-size: 28px; font-weight: 700; text-align: right; padding: 10px 14px; }
+  .qtyrow button { font-size: 24px; font-weight: 700; min-width: 64px; }
+  .parts { font-size: 14px; color: var(--muted); min-height: 20px; margin: 6px 2px; }
+  .parts .x { color: var(--bad); margin-left: 6px; }
+  .sum { font-size: 15px; margin: 4px 2px 10px; }
+  .actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 12px; }
+  .actions .wide { grid-column: 1 / -1; }
+  label.small { font-size: 13px; color: var(--muted); display: block; margin: 10px 2px 4px; }
+
+  /* Scanner */
+  #scanner { position: fixed; inset: 0; background: #000; z-index: 30; display: flex; flex-direction: column; }
+  #scanner video { flex: 1; width: 100%; object-fit: cover; }
+  #scanner .frame { position: absolute; left: 12%; right: 12%; top: 30%; height: 28%; border: 3px solid rgba(255,255,255,.85); border-radius: 14px; box-shadow: 0 0 0 9999px rgba(0,0,0,.35); pointer-events: none; }
+  #scanner .bottom { position: absolute; left: 0; right: 0; bottom: 0; padding: 16px; padding-bottom: calc(16px + env(safe-area-inset-bottom)); display: flex; gap: 8px; justify-content: center; }
+  #scanner .msg { position: absolute; top: max(16px, env(safe-area-inset-top)); left: 16px; right: 16px; color: #fff; text-align: center; font-size: 15px; text-shadow: 0 1px 3px #000; }
+
+  /* Start / Einstellungen */
+  .panel { background: var(--card); border-radius: 14px; padding: 16px; margin: 16px 0; }
+  .panel h2 { margin: 0 0 8px; font-size: 18px; }
+  .panel p { color: var(--muted); margin: 6px 0 12px; font-size: 15px; }
+  .panel button { width: 100%; margin-top: 8px; }
+  .toast { position: fixed; left: 50%; top: calc(12px + env(safe-area-inset-top)); transform: translateX(-50%); background: #222; color: #fff; padding: 10px 16px; border-radius: 10px; z-index: 50; font-size: 15px; max-width: 90vw; }
+</style>
+</head>
+<body>
+
+<!-- Start: noch keine Zählliste geladen -->
+<section id="start" class="hidden">
+  <header><div class="top"><h1>Inventur</h1></div></header>
+  <main>
+    <div class="panel">
+      <h2>Zählliste laden</h2>
+      <p>Wähle die Datei <b>zaehlliste.json</b>, die aus der Excel erzeugt wurde. Die Liste bleibt danach auf diesem Gerät gespeichert, auch ohne Netz.</p>
+      <button class="primary" onclick="pickList()">Datei auswählen</button>
+    </div>
+  </main>
+</section>
+
+<!-- Hauptansicht -->
+<section id="app" class="hidden">
+  <header>
+    <div class="top">
+      <h1 id="title">Inventur</h1>
+      <button onclick="openMenu()" aria-label="Menü">☰</button>
+    </div>
+    <div class="progress"><span id="progText"></span><span id="progPct"></span></div>
+    <div class="bar"><div id="progBar"></div></div>
+    <div class="searchrow">
+      <input id="search" type="search" placeholder="Artikelnr., Bezeichnung oder Lagerort" autocomplete="off" enterkeyhint="search">
+      <button class="scanbtn" onclick="startScan()" aria-label="Scannen">▦ Scan</button>
+    </div>
+  </header>
+  <div class="filters" id="filters">
+    <button data-f="open" class="on">Offen</button>
+    <button data-f="done">Gezählt</button>
+    <button data-f="diff">Abweichung</button>
+    <button data-f="all">Alle</button>
+    <button data-f="extra">Zusätzlich</button>
+  </div>
+  <main id="list"></main>
+</section>
+
+<!-- Menü -->
+<div id="menu" class="sheet-bg hidden" onclick="if(event.target===this)closeMenu()">
+  <div class="sheet">
+    <div class="art">Menü</div>
+    <div class="bez" id="menuInfo"></div>
+    <label class="small" for="counterName">Gezählt von</label>
+    <input id="counterName" placeholder="Name" autocomplete="name">
+    <div class="panel" style="margin:12px 0 0;padding:0">
+      <button class="primary" onclick="exportResult()">Ergebnis exportieren</button>
+      <button onclick="pickList()">Andere Zählliste laden</button>
+      <button onclick="resetCounts()" style="color:var(--bad)">Alle Zählungen löschen</button>
+      <button class="ghost" onclick="closeMenu()">Schließen</button>
+    </div>
+  </div>
+</div>
+
+<!-- Zähl-Dialog -->
+<div id="dlg" class="sheet-bg hidden" onclick="if(event.target===this)closeDlg()">
+  <div class="sheet">
+    <div class="art" id="dArt"></div>
+    <div class="bez" id="dBez"></div>
+    <div class="chips">
+      <span class="chip">Lagerort <b id="dLo"></b></span>
+      <span class="chip">Soll <b id="dSoll"></b></span>
+      <span class="chip" id="dPosChip">Pos. <b id="dPos"></b></span>
+    </div>
+    <div id="dBanner"></div>
+    <label class="small" for="dQty">Ist-Menge</label>
+    <div class="qtyrow">
+      <input id="dQty" inputmode="decimal" autocomplete="off" placeholder="0">
+      <button onclick="addPart()" title="Teilmenge hinzufügen (z. B. zweiter Lagerort)">+</button>
+    </div>
+    <div class="parts" id="dParts"></div>
+    <div class="sum" id="dSum"></div>
+    <label class="small" for="dNote">Bemerkung (optional)</label>
+    <input id="dNote" autocomplete="off" placeholder="z. B. Karton beschädigt">
+    <div class="actions">
+      <button class="primary wide" onclick="saveCount(true)">Speichern &amp; nächsten scannen</button>
+      <button class="primary" onclick="saveCount(false)">Speichern</button>
+      <button onclick="closeDlg()">Abbrechen</button>
+      <button class="ghost wide hidden" id="dDelete" onclick="deleteCount()" style="color:var(--bad)">Zählung dieses Artikels löschen</button>
+    </div>
+  </div>
+</div>
+
+<!-- Scanner -->
+<div id="scanner" class="hidden">
+  <video id="video" playsinline muted></video>
+  <div class="frame"></div>
+  <div class="msg" id="scanMsg">QR-Code oder Strichcode ins Feld halten</div>
+  <div class="bottom">
+    <button id="torchBtn" class="hidden" onclick="toggleTorch()">💡 Licht</button>
+    <button class="primary" onclick="stopScan()">Schließen</button>
+  </div>
+</div>
+
+<input type="file" id="fileIn" accept=".json,application/json" class="hidden">
+
+<script>
+"use strict";
+// ---------------------------------------------------------------- Zustand
+const LS_LIST = "inv.list", LS_NAME = "inv.name";
+let data = null;           // {meta, items, katalog}
+let counts = {};           // art -> {ist, teile[], bemerkung, zaehler, datum, zeit, extra, bez, lo, soll, ek}
+let byArt = new Map();     // normalisierte Artikelnr -> {item, onList}
+let filter = "open";
+let cur = null;            // aktueller Artikel im Dialog
+let parts = [];
+
+const $ = id => document.getElementById(id);
+const nf = new Intl.NumberFormat("de-DE", { maximumFractionDigits: 3 });
+const fmt = v => nf.format(v || 0);
+const norm = s => String(s || "").trim().toUpperCase();
+const countsKey = () => "inv.counts." + data.meta.id;
+
+function regalOf(lo) {
+  if (!lo) return "Ohne Lagerort";
+  const first = lo.split(/\s+und\s+|,/)[0].trim();
+  return first.split("/")[0] || first;
+}
+
+// ---------------------------------------------------------------- Laden
+function load() {
+  try { data = JSON.parse(localStorage.getItem(LS_LIST) || "null"); } catch { data = null; }
+  if (!data) { show("start"); return; }
+  try { counts = JSON.parse(localStorage.getItem(countsKey()) || "{}"); } catch { counts = {}; }
+  byArt = new Map();
+  for (const k of data.katalog || []) byArt.set(norm(k.art), { item: k, onList: false });
+  for (const it of data.items) byArt.set(norm(it.art), { item: it, onList: true });
+  $("title").textContent = data.meta.titel || "Inventur";
+  show("app");
+  render();
+  if (!localStorage.getItem(LS_NAME)) setTimeout(openMenu, 300);
+}
+
+function show(id) {
+  $("start").classList.toggle("hidden", id !== "start");
+  $("app").classList.toggle("hidden", id !== "app");
+}
+
+function pickList() {
+  if (data && Object.keys(counts).length &&
+      !confirm("Es gibt bereits Zählungen. Vorher exportieren!\n\nTrotzdem eine andere Zählliste laden? Die bisherigen Zählungen bleiben gespeichert und erscheinen wieder, wenn dieselbe Liste erneut geladen wird.")) return;
+  $("fileIn").value = "";
+  $("fileIn").click();
+}
+
+$("fileIn").addEventListener("change", async e => {
+  const f = e.target.files[0];
+  if (!f) return;
+  try {
+    const d = JSON.parse(await f.text());
+    if (d.format !== "inventur-zaehlliste/1" || !Array.isArray(d.items)) throw new Error("Unbekanntes Dateiformat");
+    localStorage.setItem(LS_LIST, JSON.stringify(d));
+    closeMenu();
+    load();
+    toast(`${d.items.length} Positionen geladen`);
+  } catch (err) {
+    alert("Die Datei konnte nicht geladen werden: " + err.message);
+  }
+});
+
+function persist() {
+  localStorage.setItem(countsKey(), JSON.stringify(counts));
+}
+
+// ---------------------------------------------------------------- Liste
+function isDiff(c) { return c && Math.abs((c.ist || 0) - (c.soll || 0)) > 1e-9; }
+
+function render() {
+  const q = norm($("search").value);
+  const items = data.items;
+  const done = items.filter(i => counts[i.art]).length;
+  const pct = items.length ? Math.round(done * 100 / items.length) : 0;
+  $("progText").textContent = `${done} von ${items.length} gezählt`;
+  $("progPct").textContent = pct + " %";
+  $("progBar").style.width = pct + "%";
+
+  let rows;
+  if (filter === "extra") {
+    rows = Object.values(counts).filter(c => c.extra).map(c => ({ art: c.art, bez: c.bez, lo: c.lo, soll: c.soll, extra: true }));
+  } else {
+    rows = items.filter(i => {
+      const c = counts[i.art];
+      if (filter === "open") return !c;
+      if (filter === "done") return !!c;
+      if (filter === "diff") return isDiff(c);
+      return true;
+    });
+  }
+  if (q) rows = rows.filter(i => norm(i.art).includes(q) || norm(i.bez).includes(q) || norm(i.lo).includes(q));
+
+  const list = $("list");
+  if (!rows.length) {
+    list.innerHTML = `<div class="empty">${q ? "Keine Treffer." : filter === "open" ? "Alles gezählt 🎉" : "Keine Einträge."}</div>`;
+    return;
+  }
+  const groups = new Map();
+  for (const r of rows) {
+    const g = regalOf(r.lo);
+    if (!groups.has(g)) groups.set(g, []);
+    groups.get(g).push(r);
+  }
+  // Fortschritt je Regal (über die ganze Liste, nicht nur gefilterte)
+  const regalTotal = new Map(), regalDone = new Map();
+  for (const i of items) {
+    const g = regalOf(i.lo);
+    regalTotal.set(g, (regalTotal.get(g) || 0) + 1);
+    if (counts[i.art]) regalDone.set(g, (regalDone.get(g) || 0) + 1);
+  }
+  const html = [];
+  const limit = 300; let n = 0;
+  for (const [g, rs] of groups) {
+    if (n >= limit) break;
+    const tot = regalTotal.get(g);
+    html.push(`<div class="group"><h2><span>${esc(g)}</span><span>${tot ? `${regalDone.get(g) || 0}/${tot}` : ""}</span></h2>`);
+    for (const r of rs) {
+      if (n++ >= limit) break;
+      const c = counts[r.art];
+      const cls = c ? (isDiff(c) ? "item diff" : "item done") : "item";
+      const right = c ? `<b>${fmt(c.ist)}</b>Soll ${fmt(r.soll)}` : `<b>${fmt(r.soll)}</b>Soll`;
+      html.push(`<div class="${cls}" data-art="${esc(r.art)}"><div class="art">${esc(r.art)}</div>` +
+        `<div class="qty">${right}</div><div class="bez">${esc(r.bez)}</div>` +
+        `<div class="lo">${esc(r.lo || "–")}${c && c.bemerkung ? " · 💬 " + esc(c.bemerkung) : ""}</div></div>`);
+    }
+    html.push("</div>");
+  }
+  if (rows.length > limit) html.push(`<div class="empty">… ${rows.length - limit} weitere. Bitte Suche verwenden.</div>`);
+  list.innerHTML = html.join("");
+}
+
+$("list").addEventListener("click", e => {
+  const el = e.target.closest(".item");
+  if (el) openArticle(el.dataset.art, "list");
+});
+$("filters").addEventListener("click", e => {
+  const b = e.target.closest("button");
+  if (!b) return;
+  filter = b.dataset.f;
+  for (const x of $("filters").children) x.classList.toggle("on", x === b);
+  render();
+  window.scrollTo(0, 0);
+});
+$("search").addEventListener("input", render);
+// Hardware-Scanner (Tastatur-Emulation) oder Eingabe + Enter: exakter Treffer öffnet direkt
+$("search").addEventListener("keydown", e => {
+  if (e.key !== "Enter") return;
+  const v = $("search").value.trim();
+  if (v && byArt.has(norm(v))) { openArticle(v, "scan"); $("search").value = ""; render(); }
+});
+
+// ---------------------------------------------------------------- Zähl-Dialog
+function openArticle(code, source) {
+  const hit = byArt.get(norm(code)) || (counts[code] && { item: counts[code], onList: !counts[code].extra });
+  const c = hit ? counts[hit.item.art] : null;
+  if (!hit) {
+    cur = { art: code.trim(), bez: "", lo: "", soll: 0, ek: 0, unknown: true };
+  } else {
+    cur = { ...hit.item, onList: hit.onList, unknown: !!hit.item.unbekannt };
+  }
+  cur.source = source;
+  $("dArt").textContent = cur.art;
+  $("dBez").textContent = cur.bez || "";
+  $("dLo").textContent = cur.lo || "–";
+  $("dSoll").textContent = fmt(cur.soll);
+  $("dPosChip").classList.toggle("hidden", !cur.pos);
+  $("dPos").textContent = cur.pos || "";
+  let banner = "";
+  if (cur.unknown) banner = `<div class="banner bad">Artikelnummer ist nicht im Bestand. Bitte prüfen. Speichern ist trotzdem möglich.</div>`;
+  else if (!cur.onList) banner = `<div class="banner warn">Nicht in der Zählliste (unter der Wertgrenze). Wird als „zusätzlich gezählt“ gespeichert.</div>`;
+  if (c) banner += `<div class="banner ok">Bereits gezählt: <b>${fmt(c.ist)}</b> am ${new Date(c.zeit).toLocaleString("de-DE")} von ${esc(c.zaehler || "?")}. Speichern überschreibt.</div>`;
+  $("dBanner").innerHTML = banner;
+  parts = [];
+  $("dQty").value = "";
+  $("dNote").value = c ? (c.bemerkung || "") : "";
+  $("dDelete").classList.toggle("hidden", !c);
+  updateSum();
+  $("dlg").classList.remove("hidden");
+  setTimeout(() => $("dQty").focus(), 80);
+}
+
+function parseQty(s) {
+  s = String(s).trim().replace(/\s/g, "");
+  if (!s) return null;
+  // deutsches Format: 1.234,5 -> 1234.5 ; auch 1234.5 erlauben
+  if (s.includes(",")) s = s.replace(/\./g, "").replace(",", ".");
+  const v = Number(s);
+  return Number.isFinite(v) && v >= 0 ? v : NaN;
+}
+
+function addPart() {
+  const v = parseQty($("dQty").value);
+  if (v === null) return;
+  if (Number.isNaN(v)) { toast("Ungültige Menge"); return; }
+  parts.push(v);
+  $("dQty").value = "";
+  updateSum();
+  $("dQty").focus();
+}
+
+function total() {
+  const v = parseQty($("dQty").value);
+  const extra = v === null || Number.isNaN(v) ? 0 : v;
+  return round6(parts.reduce((a, b) => a + b, 0) + extra);
+}
+
+function updateSum() {
+  $("dParts").innerHTML = parts.length
+    ? "Teilmengen: " + parts.map((p, i) => `${fmt(p)}<a href="#" class="x" data-i="${i}">✕</a>`).join(" + ")
+    : "";
+  const has = parts.length || parseQty($("dQty").value) !== null;
+  if (!has) { $("dSum").innerHTML = ""; return; }
+  const t = total(), d = t - (cur.soll || 0);
+  const rel = cur.soll ? Math.abs(d) / cur.soll : (t ? 1 : 0);
+  const val = Math.abs(d * (cur.ek || 0));
+  const color = Math.abs(d) < 1e-9 ? "var(--ok)" : (rel > 0.05 || val > 50) ? "var(--bad)" : "var(--warn)";
+  const hint = Math.abs(d) >= 1e-9 && (rel > 0.05 || val > 50) ? " · bitte ggf. nachzählen" : "";
+  $("dSum").innerHTML = `Summe <b>${fmt(t)}</b> · Differenz <b style="color:${color}">${d > 0 ? "+" : ""}${fmt(d)}</b>` +
+    (cur.ek ? ` (${d * cur.ek >= 0 ? "+" : ""}${new Intl.NumberFormat("de-DE", { style: "currency", currency: "EUR" }).format(d * cur.ek)})` : "") + hint;
+}
+$("dQty").addEventListener("input", updateSum);
+$("dQty").addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); saveCount(false); } });
+$("dParts").addEventListener("click", e => {
+  const x = e.target.closest(".x");
+  if (!x) return;
+  e.preventDefault();
+  parts.splice(+x.dataset.i, 1);
+  updateSum();
+});
+
+function saveCount(thenScan) {
+  const v = parseQty($("dQty").value);
+  if (Number.isNaN(v)) { toast("Ungültige Menge"); return; }
+  if (v === null && !parts.length) { toast("Bitte Ist-Menge eingeben"); $("dQty").focus(); return; }
+  const name = localStorage.getItem(LS_NAME) || "";
+  if (!name) { toast("Bitte zuerst im Menü den Namen eintragen"); openMenu(); return; }
+  const teile = v === null ? parts.slice() : parts.concat([v]);
+  const now = new Date();
+  counts[cur.art] = {
+    art: cur.art, bez: cur.bez || "", lo: cur.lo || "", soll: cur.soll || 0, ek: cur.ek || 0,
+    ist: round6(teile.reduce((a, b) => a + b, 0)), teile,
+    bemerkung: $("dNote").value.trim(), zaehler: name,
+    datum: localDate(now), zeit: now.toISOString(),
+    extra: !cur.onList, unbekannt: !!cur.unknown,
+  };
+  persist();
+  if (navigator.vibrate) navigator.vibrate(40);
+  closeDlg();
+  render();
+  toast(`${cur.art}: ${fmt(counts[cur.art].ist)} gespeichert`);
+  if (thenScan) startScan();
+}
+
+function deleteCount() {
+  if (!cur || !counts[cur.art]) return;
+  if (!confirm(`Zählung für ${cur.art} löschen?`)) return;
+  delete counts[cur.art];
+  persist();
+  closeDlg();
+  render();
+}
+
+function closeDlg() { $("dlg").classList.add("hidden"); }
+
+function round6(v) { return Math.round(v * 1e6) / 1e6; }
+
+function localDate(d) {
+  const p = n => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
+
+// ---------------------------------------------------------------- Scanner
+let stream = null, detector = null, scanning = false, torchOn = false;
+
+async function startScan() {
+  if (!("BarcodeDetector" in window)) {
+    alert("Dieser Browser kann keine Codes lesen. Bitte Chrome auf Android verwenden oder die Artikelnummer ins Suchfeld tippen.");
+    return;
+  }
+  if (!navigator.mediaDevices || !window.isSecureContext) {
+    alert("Kamera nur über https:// verfügbar.");
+    return;
+  }
+  try {
+    const want = ["qr_code", "code_128", "code_39", "ean_13", "ean_8", "data_matrix"];
+    const supported = await BarcodeDetector.getSupportedFormats();
+    detector = new BarcodeDetector({ formats: want.filter(f => supported.includes(f)) });
+    stream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: { ideal: "environment" }, width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false,
+    });
+  } catch (err) {
+    alert("Kamera konnte nicht gestartet werden: " + err.message);
+    return;
+  }
+  const v = $("video");
+  v.srcObject = stream;
+  await v.play();
+  const track = stream.getVideoTracks()[0];
+  const caps = track.getCapabilities ? track.getCapabilities() : {};
+  $("torchBtn").classList.toggle("hidden", !caps.torch);
+  if (caps.focusMode && caps.focusMode.includes("continuous")) {
+    track.applyConstraints({ advanced: [{ focusMode: "continuous" }] }).catch(() => {});
+  }
+  $("scanMsg").textContent = "QR-Code oder Strichcode ins Feld halten";
+  $("scanner").classList.remove("hidden");
+  scanning = true;
+  loop();
+}
+
+async function loop() {
+  if (!scanning) return;
+  try {
+    const codes = await detector.detect($("video"));
+    // QR-Code bevorzugen, sonst erster Strichcode, der als Artikel bekannt ist
+    const known = codes.find(c => byArt.has(norm(c.rawValue)));
+    const pick = known || codes[0];
+    if (pick && pick.rawValue) {
+      const val = pick.rawValue.trim();
+      if (navigator.vibrate) navigator.vibrate(80);
+      stopScan();
+      openArticle(val, "scan");
+      return;
+    }
+  } catch (e) { /* Frame noch nicht bereit */ }
+  setTimeout(loop, 120);
+}
+
+function stopScan() {
+  scanning = false;
+  torchOn = false;
+  if (stream) stream.getTracks().forEach(t => t.stop());
+  stream = null;
+  $("scanner").classList.add("hidden");
+}
+
+function toggleTorch() {
+  if (!stream) return;
+  torchOn = !torchOn;
+  stream.getVideoTracks()[0].applyConstraints({ advanced: [{ torch: torchOn }] }).catch(() => {});
+}
+
+// ---------------------------------------------------------------- Menü / Export
+function openMenu() {
+  $("counterName").value = localStorage.getItem(LS_NAME) || "";
+  const m = data.meta;
+  const extra = Object.values(counts).filter(c => c.extra).length;
+  $("menuInfo").innerHTML = `${esc(m.datei || "")} · ${data.items.length} Positionen · Liste erstellt ${new Date(m.erstellt).toLocaleDateString("de-DE")}<br>` +
+    `${Object.keys(counts).length} Zählungen gespeichert${extra ? `, davon ${extra} zusätzlich` : ""}`;
+  $("menu").classList.remove("hidden");
+}
+function closeMenu() {
+  const n = $("counterName").value.trim();
+  if (n) localStorage.setItem(LS_NAME, n);
+  $("menu").classList.add("hidden");
+}
+$("counterName").addEventListener("change", () => {
+  const n = $("counterName").value.trim();
+  if (n) localStorage.setItem(LS_NAME, n);
+});
+
+async function exportResult() {
+  const list = Object.values(counts);
+  if (!list.length) { toast("Noch nichts gezählt"); return; }
+  const now = new Date();
+  const out = {
+    format: "inventur-ergebnis/1",
+    liste: data.meta,
+    exportiert: now.toISOString(),
+    geraet: navigator.userAgent,
+    counts: list,
+  };
+  const p = n => String(n).padStart(2, "0");
+  const name = `zaehlergebnis_${now.getFullYear()}${p(now.getMonth() + 1)}${p(now.getDate())}_${p(now.getHours())}${p(now.getMinutes())}.json`;
+  const file = new File([JSON.stringify(out, null, 1)], name, { type: "application/json" });
+  if (navigator.canShare && navigator.canShare({ files: [file] })) {
+    try {
+      await navigator.share({ files: [file], title: name, text: `Inventur-Zählergebnis (${list.length} Zählungen)` });
+      return;
+    } catch (e) {
+      if (e.name === "AbortError") return;
+    }
+  }
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(file);
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+  toast("Datei gespeichert: " + name);
+}
+
+function resetCounts() {
+  if (!Object.keys(counts).length) return;
+  if (!confirm("Wirklich ALLE Zählungen auf diesem Gerät löschen? Das kann nicht rückgängig gemacht werden. Vorher exportieren!")) return;
+  if (!confirm("Ganz sicher?")) return;
+  counts = {};
+  persist();
+  closeMenu();
+  render();
+}
+
+// ---------------------------------------------------------------- Hilfen
+function esc(s) {
+  return String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+let toastTimer;
+function toast(msg) {
+  let t = document.querySelector(".toast");
+  if (!t) { t = document.createElement("div"); t.className = "toast"; document.body.appendChild(t); }
+  t.textContent = msg;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.remove(), 2200);
+}
+window.addEventListener("popstate", () => { stopScan(); closeDlg(); });
+
+if ("serviceWorker" in navigator && location.protocol === "https:") {
+  navigator.serviceWorker.register("sw.js").catch(() => {});
+}
+if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+load();
+</script>
+</body>
+</html>

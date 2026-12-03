@@ -1,0 +1,4 @@
+_testdaten.json
+*.json
+!manifest.webmanifest
+.DS_Store
