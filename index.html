@@ -82,6 +82,10 @@
   #scanner .frame { position: absolute; left: 12%; right: 12%; top: 30%; height: 28%; border: 3px solid rgba(255,255,255,.85); border-radius: 14px; box-shadow: 0 0 0 9999px rgba(0,0,0,.35); pointer-events: none; }
   #scanner .bottom { position: absolute; left: 0; right: 0; bottom: 0; padding: 16px; padding-bottom: calc(16px + env(safe-area-inset-bottom)); display: flex; gap: 8px; justify-content: center; }
   #scanner .msg { position: absolute; top: max(16px, env(safe-area-inset-top)); left: 16px; right: 16px; color: #fff; text-align: center; font-size: 15px; text-shadow: 0 1px 3px #000; }
+  #scanner .diag { display: block; font-size: 12px; opacity: .8; margin-top: 4px; }
+  #scanner .bottom { flex-wrap: wrap; }
+  #scanner .bottom button { background: rgba(255,255,255,.9); }
+  #scanner .bottom button.primary { background: var(--brand); }
 
   /* Start / Einstellungen */
   .panel { background: var(--card); border-radius: 14px; padding: 16px; margin: 16px 0; }
@@ -178,14 +182,17 @@
 <div id="scanner" class="hidden">
   <video id="video" playsinline muted></video>
   <div class="frame"></div>
-  <div class="msg" id="scanMsg">QR-Code oder Strichcode ins Feld halten</div>
+  <div class="msg"><span id="scanMsg">QR-Code oder Strichcode ins Feld halten</span><span class="diag" id="scanDiag"></span></div>
   <div class="bottom">
     <button id="torchBtn" class="hidden" onclick="toggleTorch()">💡 Licht</button>
+    <button id="zoomBtn" class="hidden" onclick="toggleZoom()">🔍 2×</button>
+    <button onclick="photoScan()">📷 Foto</button>
     <button class="primary" onclick="stopScan()">Schließen</button>
   </div>
 </div>
 
 <input type="file" id="fileIn" accept=".json,application/json" class="hidden">
+<input type="file" id="photoIn" accept="image/*" capture="environment" class="hidden">
 
 <!-- Code-Leser für Browser ohne eingebaute Erkennung (iPhone, Firefox): ZXing als WebAssembly, lokal mitgeliefert -->
 <script>window.__nativeBD = window.BarcodeDetector;</script>
@@ -464,18 +471,25 @@ function localDate(d) {
 }
 
 // ---------------------------------------------------------------- Scanner
-let stream = null, detector = null, scanning = false, torchOn = false;
+let stream = null, detector = null, scanning = false, torchOn = false, zoomed = false;
+let frames = 0, lastErr = "", engine = "";
+const frameCanvas = document.createElement("canvas");
+const frameCtx = frameCanvas.getContext("2d", { willReadFrequently: true });
 
 const SCAN_FORMATS = ["qr_code", "code_128", "code_39", "ean_13", "ean_8", "data_matrix"];
 let zxingReady = false;
+const IS_ANDROID = /Android/i.test(navigator.userAgent);
 
-// Eingebaute Erkennung (Chrome/Android) bevorzugen, sonst der mitgelieferte ZXing-Leser.
-async function makeDetector() {
+// Eingebaute Erkennung nur auf Android (dort zuverlässig), sonst den mitgelieferten ZXing-Leser.
+async function makeDetector(forceZxing) {
   const Native = window.__nativeBD;
-  if (Native) {
+  if (Native && IS_ANDROID && !forceZxing) {
     try {
       const sup = await Native.getSupportedFormats();
-      if (sup.includes("qr_code")) return new Native({ formats: SCAN_FORMATS.filter(f => sup.includes(f)) });
+      if (sup.includes("qr_code")) {
+        engine = "Android";
+        return new Native({ formats: SCAN_FORMATS.filter(f => sup.includes(f)) });
+      }
     } catch (e) { /* weiter mit ZXing */ }
   }
   const api = window.BarcodeDetectionAPI;
@@ -490,59 +504,92 @@ async function makeDetector() {
     });
     zxingReady = true;
   }
+  engine = "ZXing";
   return new api.BarcodeDetector({ formats: SCAN_FORMATS });
 }
 
 async function startScan() {
-  if (!navigator.mediaDevices || !window.isSecureContext) {
-    alert("Kamera nur über https:// verfügbar.");
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || !window.isSecureContext) {
+    alert("Live-Kamera nicht verfügbar. Bitte „📷 Foto“ verwenden oder die Artikelnummer tippen.");
     return;
   }
+  // Scanner zuerst sichtbar machen: iOS liefert für ein verstecktes Video keine Bilder.
+  $("scanner").classList.remove("hidden");
+  $("scanMsg").textContent = "Kamera wird gestartet …";
+  $("scanDiag").textContent = "";
+  $("torchBtn").classList.add("hidden");
+  $("zoomBtn").classList.add("hidden");
+  frames = 0; lastErr = ""; zoomed = false;
   try {
     detector = await makeDetector();
   } catch (err) {
-    alert("Code-Leser konnte nicht gestartet werden: " + err.message + "\nBitte Artikelnummer ins Suchfeld tippen.");
+    $("scanMsg").textContent = "Code-Leser konnte nicht geladen werden: " + err.message;
     return;
   }
   try {
     stream = await navigator.mediaDevices.getUserMedia({
-      video: { facingMode: { ideal: "environment" }, width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false,
+      video: { facingMode: { ideal: "environment" }, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false,
     });
   } catch (err) {
-    alert("Kamera konnte nicht gestartet werden: " + err.message);
+    $("scanMsg").textContent = "Kamera konnte nicht gestartet werden (" + err.name + "). Bitte Kamera-Zugriff erlauben oder „📷 Foto“ verwenden.";
     return;
   }
   const v = $("video");
+  v.setAttribute("playsinline", "");
+  v.muted = true;
   v.srcObject = stream;
-  await v.play();
+  try { await v.play(); } catch (e) { lastErr = "play: " + e.name; }
   const track = stream.getVideoTracks()[0];
   const caps = track.getCapabilities ? track.getCapabilities() : {};
   $("torchBtn").classList.toggle("hidden", !caps.torch);
+  $("zoomBtn").classList.toggle("hidden", !(caps.zoom && caps.zoom.max >= 2));
   if (caps.focusMode && caps.focusMode.includes("continuous")) {
     track.applyConstraints({ advanced: [{ focusMode: "continuous" }] }).catch(() => {});
   }
-  $("scanMsg").textContent = "QR-Code oder Strichcode ins Feld halten";
-  $("scanner").classList.remove("hidden");
+  $("scanMsg").textContent = "QR-Code oder Strichcode ins Feld halten (ca. 20 cm Abstand)";
   scanning = true;
   loop();
 }
 
+// Aktuelles Kamerabild in ein Canvas kopieren (max. 1280 px), das ist auf allen Geräten verlässlicher als das Video direkt.
+function grabFrame(v) {
+  const vw = v.videoWidth, vh = v.videoHeight;
+  if (!vw || !vh || v.readyState < 2) return null;
+  const k = Math.min(1, 1280 / Math.max(vw, vh));
+  frameCanvas.width = Math.round(vw * k);
+  frameCanvas.height = Math.round(vh * k);
+  frameCtx.drawImage(v, 0, 0, frameCanvas.width, frameCanvas.height);
+  return frameCanvas;
+}
+
 async function loop() {
   if (!scanning) return;
+  const v = $("video");
   try {
-    const codes = await detector.detect($("video"));
-    // QR-Code bevorzugen, sonst erster Strichcode, der als Artikel bekannt ist
-    const known = codes.find(c => byArt.has(norm(c.rawValue)));
-    const pick = known || codes[0];
-    if (pick && pick.rawValue) {
-      const val = pick.rawValue.trim();
-      if (navigator.vibrate) navigator.vibrate(80);
-      stopScan();
-      openArticle(val, "scan");
-      return;
+    const src = engine === "Android" ? v : grabFrame(v);
+    if (src) {
+      frames++;
+      const codes = await detector.detect(src);
+      if (handleCodes(codes)) return;
     }
-  } catch (e) { /* Frame noch nicht bereit */ }
-  setTimeout(loop, 120);
+  } catch (e) {
+    lastErr = (e && (e.name + ": " + e.message)) || String(e);
+  }
+  if (frames % 5 === 0 || !frames) {
+    $("scanDiag").textContent = `${engine} · ${v.videoWidth}×${v.videoHeight} · ${frames} Bilder geprüft` + (lastErr ? ` · Fehler: ${lastErr}` : "");
+  }
+  setTimeout(loop, 100);
+}
+
+// QR-Code / Strichcode auswerten. Bevorzugt wird ein Code, der als Artikelnummer bekannt ist.
+function handleCodes(codes) {
+  const known = codes.find(c => byArt.has(norm(c.rawValue)));
+  const pick = known || codes[0];
+  if (!pick || !pick.rawValue) return false;
+  if (navigator.vibrate) navigator.vibrate(80);
+  stopScan();
+  openArticle(pick.rawValue.trim(), "scan");
+  return true;
 }
 
 function stopScan() {
@@ -550,6 +597,7 @@ function stopScan() {
   torchOn = false;
   if (stream) stream.getTracks().forEach(t => t.stop());
   stream = null;
+  $("video").srcObject = null;
   $("scanner").classList.add("hidden");
 }
 
@@ -558,6 +606,44 @@ function toggleTorch() {
   torchOn = !torchOn;
   stream.getVideoTracks()[0].applyConstraints({ advanced: [{ torch: torchOn }] }).catch(() => {});
 }
+
+function toggleZoom() {
+  if (!stream) return;
+  zoomed = !zoomed;
+  stream.getVideoTracks()[0].applyConstraints({ advanced: [{ zoom: zoomed ? 2 : 1 }] }).catch(() => {});
+  $("zoomBtn").textContent = zoomed ? "🔍 1×" : "🔍 2×";
+}
+
+// Foto-Modus: normale Kamera-App macht ein Foto (mit Makro-Fokus), die App liest den Code daraus.
+function photoScan() {
+  stopScan();
+  $("photoIn").value = "";
+  $("photoIn").click();
+}
+
+$("photoIn").addEventListener("change", async e => {
+  const f = e.target.files[0];
+  if (!f) return;
+  toast("Foto wird gelesen …");
+  try {
+    const det = await makeDetector(true);
+    const bmp = await createImageBitmap(f);
+    let codes = [];
+    for (const maxSide of [1600, 2600, Math.max(bmp.width, bmp.height)]) {
+      const k = Math.min(1, maxSide / Math.max(bmp.width, bmp.height));
+      const c = document.createElement("canvas");
+      c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
+      c.getContext("2d").drawImage(bmp, 0, 0, c.width, c.height);
+      codes = await det.detect(c);
+      if (codes.length || k === 1) break;
+    }
+    if (!handleCodes(codes)) {
+      alert("Im Foto wurde kein Code erkannt. Bitte näher heran und scharf fotografieren, oder die Artikelnummer tippen.");
+    }
+  } catch (err) {
+    alert("Foto konnte nicht gelesen werden: " + err.message);
+  }
+});
 
 // ---------------------------------------------------------------- Menü / Export
 function openMenu() {
