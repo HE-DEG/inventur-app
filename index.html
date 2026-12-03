@@ -35,6 +35,20 @@
   .searchrow { display: flex; gap: 8px; margin-top: 10px; }
   .searchrow input { border: 0; }
   .scanbtn { background: #fff; color: var(--brand); font-weight: 700; padding: 0 16px; display: flex; align-items: center; gap: 6px; }
+  .platzrow { display: flex; gap: 8px; margin-top: 8px; }
+  .platzbtn { flex: 1; text-align: left; background: rgba(255,255,255,.15); color: #fff; padding: 9px 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .platzbtn.set { background: #fff; color: var(--brand); font-weight: 700; }
+  .platzclear { background: rgba(255,255,255,.15); color: #fff; padding: 9px 14px; }
+  .regal { margin: 12px 0 4px; }
+  .regal .rh { display: flex; justify-content: space-between; align-items: center; width: 100%; background: var(--bg); font-weight: 700; padding: 10px 12px; }
+  .regal .rh small { font-weight: 400; color: var(--muted); }
+  .plaetze { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+  .plaetze button { padding: 8px 10px; font-size: 14px; background: #fff; border: 1px solid var(--line); }
+  .plaetze button small { color: var(--muted); margin-left: 4px; }
+  .plaetze button.fertig { border-color: var(--ok); color: var(--ok); }
+  .plaetze button.on, .regal .rh.on { background: var(--brand); color: #fff; border-color: var(--brand); }
+  .plaetze button.on small, .regal .rh.on small { color: #fff; }
+  .empty button { margin-top: 12px; }
   .filters { display: flex; gap: 6px; padding: 10px 12px 4px; overflow-x: auto; }
   .filters button { padding: 7px 12px; border-radius: 999px; background: #fff; border: 1px solid var(--line); font-size: 14px; white-space: nowrap; }
   .filters button.on { background: var(--brand); color: #fff; border-color: var(--brand); }
@@ -45,6 +59,8 @@
   .item { background: var(--card); border-radius: 12px; padding: 10px 12px; margin-bottom: 8px; display: grid; grid-template-columns: 1fr auto; gap: 2px 10px; border-left: 5px solid var(--line); cursor: pointer; }
   .item.done { border-left-color: var(--ok); }
   .item.diff { border-left-color: var(--warn); }
+  .item.part { border-left-color: #4a90d9; }
+  .item.part .lo { color: #2c6cb0; }
   .item .art { font-weight: 700; word-break: break-all; }
   .item .bez { color: var(--muted); font-size: 14px; grid-column: 1; }
   .item .lo { font-size: 13px; color: var(--muted); grid-column: 1; }
@@ -122,6 +138,10 @@
       <input id="search" type="search" placeholder="Artikelnr., Bezeichnung oder Lagerort" autocomplete="off" enterkeyhint="search">
       <button class="scanbtn" onclick="startScan()" aria-label="Scannen">▦ Scan</button>
     </div>
+    <div class="platzrow">
+      <button id="platzBtn" class="platzbtn" onclick="openPlatz()">📍 Lagerplatz: alle</button>
+      <button id="platzClear" class="platzclear hidden" onclick="setPlatz('')" aria-label="Lagerplatz zurücksetzen">✕</button>
+    </div>
   </header>
   <div class="filters" id="filters">
     <button data-f="open" class="on">Offen</button>
@@ -132,6 +152,19 @@
   </div>
   <main id="list"></main>
 </section>
+
+<!-- Lagerplatz-Auswahl -->
+<div id="platzDlg" class="sheet-bg hidden" onclick="if(event.target===this)closePlatz()">
+  <div class="sheet">
+    <div class="art">Wo stehst du gerade?</div>
+    <div class="bez">Regal oder genauen Lagerplatz wählen. Zahl = noch offen. Haben die Regale Etiketten mit Code, geht auch Scannen.</div>
+    <div class="actions" style="grid-template-columns:1fr 1fr">
+      <button onclick="setPlatz('');closePlatz()">Alle Lagerplätze</button>
+      <button class="primary" onclick="closePlatz()">Schließen</button>
+    </div>
+    <div id="platzList"></div>
+  </div>
+</div>
 
 <!-- Menü -->
 <div id="menu" class="sheet-bg hidden" onclick="if(event.target===this)closeMenu()">
@@ -206,7 +239,9 @@ let counts = {};           // art -> {ist, teile[], bemerkung, zaehler, datum, z
 let byArt = new Map();     // normalisierte Artikelnr -> {item, onList}
 let filter = "open";
 let cur = null;            // aktueller Artikel im Dialog
-let parts = [];
+let parts = [];            // Teilmengen im Dialog: {m: Menge, ort: Lagerplatz}
+let platz = localStorage.getItem("inv.platz") || "";   // "" = alle, "R10" = Regal, "R10/0" = Lagerplatz, "-" = ohne Lagerort
+let placeSet = new Map();  // normalisierter Lagerplatz -> Schreibweise
 
 const $ = id => document.getElementById(id);
 const nf = new Intl.NumberFormat("de-DE", { maximumFractionDigits: 3 });
@@ -214,10 +249,31 @@ const fmt = v => nf.format(v || 0);
 const norm = s => String(s || "").trim().toUpperCase();
 const countsKey = () => "inv.counts." + data.meta.id;
 
+const coll = new Intl.Collator("de", { numeric: true, sensitivity: "base" });
+function placesOf(lo) {
+  return String(lo || "").split(/\s+und\s+|\s*[,;]\s*/).map(x => x.trim()).filter(Boolean);
+}
+function regalOfPlace(p) { return p.split("/")[0] || p; }
 function regalOf(lo) {
-  if (!lo) return "Ohne Lagerort";
-  const first = lo.split(/\s+und\s+|,/)[0].trim();
-  return first.split("/")[0] || first;
+  const ps = placesOf(lo);
+  return ps.length ? regalOfPlace(ps[0]) : "Ohne Lagerort";
+}
+function atPlatz(lo, sel) {
+  if (!sel) return true;
+  const ps = placesOf(lo);
+  if (sel === "-") return !ps.length;
+  return sel.includes("/") ? ps.includes(sel) : ps.some(p => regalOfPlace(p) === sel);
+}
+// Ein Artikel mit mehreren Lagerplätzen ist an einem Platz noch offen, solange dort keine Teilmenge erfasst wurde.
+function isOpenAt(it, p) {
+  const c = counts[it.art];
+  if (!c) return true;
+  if (!p || !p.includes("/") || placesOf(it.lo).length < 2) return false;
+  const orte = (c.teileOrte || []).filter(Boolean);
+  return orte.length > 0 && !orte.includes(p);
+}
+function platzLabel(sel) {
+  return !sel ? "alle" : sel === "-" ? "ohne Lagerort" : sel.includes("/") ? sel : "Regal " + sel;
 }
 
 // ---------------------------------------------------------------- Laden
@@ -228,6 +284,12 @@ function load() {
   byArt = new Map();
   for (const k of data.katalog || []) byArt.set(norm(k.art), { item: k, onList: false });
   for (const it of data.items) byArt.set(norm(it.art), { item: it, onList: true });
+  placeSet = new Map();
+  for (const it of data.items) for (const p of placesOf(it.lo)) {
+    placeSet.set(norm(p), p);
+    placeSet.set(norm(regalOfPlace(p)), regalOfPlace(p));
+  }
+  if (platz && platz !== "-" && !placeSet.has(norm(platz))) platz = "";
   $("title").textContent = data.meta.titel || "Inventur";
   show("app");
   render();
@@ -283,17 +345,27 @@ function render() {
   } else {
     rows = items.filter(i => {
       const c = counts[i.art];
-      if (filter === "open") return !c;
-      if (filter === "done") return !!c;
+      if (filter === "open") return isOpenAt(i, platz);
+      if (filter === "done") return !!c && !isOpenAt(i, platz);
       if (filter === "diff") return isDiff(c);
       return true;
     });
   }
+  if (platz) rows = rows.filter(i => atPlatz(i.lo, platz));
   if (q) rows = rows.filter(i => norm(i.art).includes(q) || norm(i.bez).includes(q) || norm(i.lo).includes(q));
+  $("platzBtn").textContent = "📍 Lagerplatz: " + platzLabel(platz);
+  $("platzBtn").classList.toggle("set", !!platz);
+  $("platzClear").classList.toggle("hidden", !platz);
 
   const list = $("list");
   if (!rows.length) {
-    list.innerHTML = `<div class="empty">${q ? "Keine Treffer." : filter === "open" ? "Alles gezählt 🎉" : "Keine Einträge."}</div>`;
+    let msg = q ? "Keine Treffer." : filter === "open" ? (platz ? `Alles an ${esc(platzLabel(platz))} gezählt ✓` : "Alles gezählt 🎉") : "Keine Einträge.";
+    if (!q && filter === "open" && platz) {
+      const nx = nextPlatz(platz);
+      msg += nx ? `<br><button class="primary" onclick="setPlatz('${esc(nx)}')">Weiter zu ${esc(platzLabel(nx))} →</button>`
+                : "<br>An keinem anderen Lagerplatz ist noch etwas offen.";
+    }
+    list.innerHTML = `<div class="empty">${msg}</div>`;
     return;
   }
   const groups = new Map();
@@ -318,11 +390,13 @@ function render() {
     for (const r of rs) {
       if (n++ >= limit) break;
       const c = counts[r.art];
-      const cls = c ? (isDiff(c) ? "item diff" : "item done") : "item";
-      const right = c ? `<b>${fmt(c.ist)}</b>Soll ${fmt(r.soll)}` : `<b>${fmt(r.soll)}</b>Soll`;
+      const partial = c && isOpenAt(r, platz);
+      const cls = partial ? "item part" : c ? (isDiff(c) ? "item diff" : "item done") : "item";
+      const right = partial ? `<b>${fmt(c.ist)}</b>bisher · Soll ${fmt(r.soll)}`
+        : c ? `<b>${fmt(c.ist)}</b>Soll ${fmt(r.soll)}` : `<b>${fmt(r.soll)}</b>Soll`;
       html.push(`<div class="${cls}" data-art="${esc(r.art)}"><div class="art">${esc(r.art)}</div>` +
         `<div class="qty">${right}</div><div class="bez">${esc(r.bez)}</div>` +
-        `<div class="lo">${esc(r.lo || "–")}${c && c.bemerkung ? " · 💬 " + esc(c.bemerkung) : ""}</div></div>`);
+        `<div class="lo">${esc(r.lo || "–")}${partial ? " · hier noch offen, gezählt an " + esc((c.orte || []).join(", ")) : ""}${c && c.bemerkung ? " · 💬 " + esc(c.bemerkung) : ""}</div></div>`);
     }
     html.push("</div>");
   }
@@ -348,6 +422,76 @@ $("search").addEventListener("keydown", e => {
   if (e.key !== "Enter") return;
   const v = $("search").value.trim();
   if (v && byArt.has(norm(v))) { openArticle(v, "scan"); $("search").value = ""; render(); }
+  else if (v && placeSet.has(norm(v))) { $("search").value = ""; setPlatz(placeSet.get(norm(v))); }
+});
+
+// ---------------------------------------------------------------- Lagerplatz
+function setPlatz(p) {
+  platz = p || "";
+  localStorage.setItem("inv.platz", platz);
+  closePlatz();
+  render();
+  window.scrollTo(0, 0);
+  if (platz) toast("Lagerplatz: " + platzLabel(platz));
+}
+
+// Alle Lagerplätze mit Anzahl offen/gesamt, nach Regal gruppiert und natürlich sortiert
+function platzStats() {
+  const regale = new Map();
+  let ohne = { tot: 0, open: 0 };
+  for (const it of data.items) {
+    const ps = placesOf(it.lo);
+    if (!ps.length) { ohne.tot++; if (!counts[it.art]) ohne.open++; continue; }
+    const regalOpen = new Map();
+    for (const p of ps) {
+      const r = regalOfPlace(p), open = isOpenAt(it, p);
+      if (!regale.has(r)) regale.set(r, { tot: 0, open: 0, plaetze: new Map() });
+      const P = regale.get(r).plaetze.get(p) || { tot: 0, open: 0 };
+      P.tot++; if (open) P.open++;
+      regale.get(r).plaetze.set(p, P);
+      regalOpen.set(r, (regalOpen.get(r) || false) || open);
+    }
+    for (const [r, open] of regalOpen) { regale.get(r).tot++; if (open) regale.get(r).open++; }
+  }
+  return { regale: [...regale.entries()].sort((a, b) => coll.compare(a[0], b[0])), ohne };
+}
+
+function nextPlatz(sel) {
+  const { regale, ohne } = platzStats();
+  const seq = [];
+  for (const [r, R] of regale) {
+    if (sel.includes("/")) for (const [p, P] of [...R.plaetze.entries()].sort((a, b) => coll.compare(a[0], b[0]))) seq.push([p, P.open]);
+    else seq.push([r, R.open]);
+  }
+  if (ohne.tot) seq.push(["-", ohne.open]);
+  const i = seq.findIndex(x => x[0] === sel);
+  for (let k = 1; k <= seq.length; k++) {
+    const x = seq[(Math.max(i, 0) + k) % seq.length];
+    if (x[1] > 0 && x[0] !== sel) return x[0];
+  }
+  return null;
+}
+
+function openPlatz() {
+  const { regale, ohne } = platzStats();
+  const h = [];
+  for (const [r, R] of regale) {
+    h.push(`<div class="regal"><button class="rh${platz === r ? " on" : ""}" data-p="${esc(r)}"><span>Regal ${esc(r)}</span><small>${R.open ? R.open + " offen" : "fertig ✓"} · ${R.tot}</small></button><div class="plaetze">`);
+    for (const [p, P] of [...R.plaetze.entries()].sort((a, b) => coll.compare(a[0], b[0]))) {
+      h.push(`<button class="${P.open ? "" : "fertig"}${platz === p ? " on" : ""}" data-p="${esc(p)}">${esc(p)}<small>${P.open || "✓"}</small></button>`);
+    }
+    h.push("</div></div>");
+  }
+  if (ohne.tot) h.push(`<div class="regal"><button class="rh${platz === "-" ? " on" : ""}" data-p="-"><span>Ohne Lagerort</span><small>${ohne.open ? ohne.open + " offen" : "fertig ✓"} · ${ohne.tot}</small></button></div>`);
+  $("platzList").innerHTML = h.join("");
+  $("platzDlg").classList.remove("hidden");
+  const on = $("platzList").querySelector(".on");
+  if (on) setTimeout(() => on.scrollIntoView({ block: "center" }), 50);
+}
+function closePlatz() { $("platzDlg").classList.add("hidden"); }
+$("platzList").addEventListener("click", e => {
+  const b = e.target.closest("button[data-p]");
+  if (b) setPlatz(b.dataset.p);
 });
 
 // ---------------------------------------------------------------- Zähl-Dialog
@@ -369,9 +513,21 @@ function openArticle(code, source) {
   let banner = "";
   if (cur.unknown) banner = `<div class="banner bad">Artikelnummer ist nicht im Bestand. Bitte prüfen. Speichern ist trotzdem möglich.</div>`;
   else if (!cur.onList) banner = `<div class="banner warn">Nicht in der Zählliste (unter der Wertgrenze). Wird als „zusätzlich gezählt“ gespeichert.</div>`;
-  if (c) banner += `<div class="banner ok">Bereits gezählt: <b>${fmt(c.ist)}</b> am ${new Date(c.zeit).toLocaleString("de-DE")} von ${esc(c.zaehler || "?")}. Speichern überschreibt.</div>`;
-  $("dBanner").innerHTML = banner;
+  const here = platz && platz !== "-" ? platz : "";
+  if (here && cur.lo && !atPlatz(cur.lo, here)) {
+    banner += `<div class="banner warn">Laut Liste liegt der Artikel an <b>${esc(cur.lo)}</b>, du bist an <b>${esc(platzLabel(here))}</b>.</div>`;
+  }
   parts = [];
+  if (c) {
+    const orte = c.teileOrte || [];
+    parts = (c.teile && c.teile.length ? c.teile : [c.ist]).map((m, i) => ({ m, ort: orte[i] || "" }));
+    const sameHere = here && here.includes("/") && parts.some(p => p.ort === here);
+    banner += `<div class="banner ${sameHere ? "bad" : "ok"}">Bereits gezählt: <b>${fmt(c.ist)}</b>` +
+      ` am ${new Date(c.zeit).toLocaleString("de-DE")} von ${esc(c.zaehler || "?")}.` +
+      (sameHere ? ` <b>An diesem Lagerplatz wurde schon gezählt, bitte nicht doppelt zählen!</b>` : "") +
+      ` Eine neue Eingabe wird <b>dazugezählt</b>. Zum Ersetzen die Teilmengen mit ✕ entfernen.</div>`;
+  }
+  $("dBanner").innerHTML = banner;
   $("dQty").value = "";
   $("dNote").value = c ? (c.bemerkung || "") : "";
   $("dDelete").classList.toggle("hidden", !c);
@@ -393,7 +549,7 @@ function addPart() {
   const v = parseQty($("dQty").value);
   if (v === null) return;
   if (Number.isNaN(v)) { toast("Ungültige Menge"); return; }
-  parts.push(v);
+  parts.push({ m: v, ort: currentOrt() });
   $("dQty").value = "";
   updateSum();
   $("dQty").focus();
@@ -402,12 +558,12 @@ function addPart() {
 function total() {
   const v = parseQty($("dQty").value);
   const extra = v === null || Number.isNaN(v) ? 0 : v;
-  return round6(parts.reduce((a, b) => a + b, 0) + extra);
+  return round6(parts.reduce((a, p) => a + p.m, 0) + extra);
 }
 
 function updateSum() {
   $("dParts").innerHTML = parts.length
-    ? "Teilmengen: " + parts.map((p, i) => `${fmt(p)}<a href="#" class="x" data-i="${i}">✕</a>`).join(" + ")
+    ? "Teilmengen: " + parts.map((p, i) => `${fmt(p.m)}${p.ort ? " (" + esc(p.ort) + ")" : ""}<a href="#" class="x" data-i="${i}">✕</a>`).join(" + ")
     : "";
   const has = parts.length || parseQty($("dQty").value) !== null;
   if (!has) { $("dSum").innerHTML = ""; return; }
@@ -435,11 +591,13 @@ function saveCount(thenScan) {
   if (v === null && !parts.length) { toast("Bitte Ist-Menge eingeben"); $("dQty").focus(); return; }
   const name = localStorage.getItem(LS_NAME) || "";
   if (!name) { toast("Bitte zuerst im Menü den Namen eintragen"); openMenu(); return; }
-  const teile = v === null ? parts.slice() : parts.concat([v]);
+  const all = v === null ? parts.slice() : parts.concat([{ m: v, ort: currentOrt() }]);
+  const teile = all.map(p => p.m), teileOrte = all.map(p => p.ort || "");
   const now = new Date();
   counts[cur.art] = {
     art: cur.art, bez: cur.bez || "", lo: cur.lo || "", soll: cur.soll || 0, ek: cur.ek || 0,
-    ist: round6(teile.reduce((a, b) => a + b, 0)), teile,
+    ist: round6(teile.reduce((a, b) => a + b, 0)), teile, teileOrte,
+    orte: [...new Set(teileOrte.filter(Boolean))],
     bemerkung: $("dNote").value.trim(), zaehler: name,
     datum: localDate(now), zeit: now.toISOString(),
     extra: !cur.onList, unbekannt: !!cur.unknown,
@@ -462,6 +620,9 @@ function deleteCount() {
 }
 
 function closeDlg() { $("dlg").classList.add("hidden"); }
+
+// Lagerplatz, an dem gerade gezählt wird (nur bei genauem Platz, nicht bei ganzem Regal)
+function currentOrt() { return platz && platz !== "-" && platz.includes("/") ? platz : ""; }
 
 function round6(v) { return Math.round(v * 1e6) / 1e6; }
 
@@ -584,10 +745,12 @@ async function loop() {
 // QR-Code / Strichcode auswerten. Bevorzugt wird ein Code, der als Artikelnummer bekannt ist.
 function handleCodes(codes) {
   const known = codes.find(c => byArt.has(norm(c.rawValue)));
+  const place = !known && codes.find(c => placeSet.has(norm(c.rawValue)));
   const pick = known || codes[0];
   if (!pick || !pick.rawValue) return false;
   if (navigator.vibrate) navigator.vibrate(80);
   stopScan();
+  if (place) { setPlatz(placeSet.get(norm(place.rawValue))); return true; }
   openArticle(pick.rawValue.trim(), "scan");
   return true;
 }
