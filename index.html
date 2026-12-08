@@ -176,6 +176,7 @@
     <div class="panel" style="margin:12px 0 0;padding:0">
       <button class="primary" onclick="exportResult()">Ergebnis exportieren</button>
       <button onclick="pickList()">Andere Zählliste laden</button>
+      <button onclick="pickRestore()">Zählstand aus Export wiederherstellen</button>
       <button onclick="resetCounts()" style="color:var(--bad)">Alle Zählungen löschen</button>
       <button class="ghost" onclick="closeMenu()">Schließen</button>
     </div>
@@ -301,7 +302,31 @@ function show(id) {
   $("app").classList.toggle("hidden", id !== "app");
 }
 
+let restoreMode = false;
+function pickRestore() {
+  restoreMode = true;
+  $("fileIn").value = "";
+  $("fileIn").click();
+}
+
+// Früheren Export (zaehlergebnis_….json) wieder einlesen, z. B. auf einem neuen Handy.
+function restoreCounts(d) {
+  if (d.format !== "inventur-ergebnis/1" || !Array.isArray(d.counts)) throw new Error("Das ist keine Ergebnisdatei (zaehlergebnis_….json)");
+  if (d.liste && d.liste.id && d.liste.id !== data.meta.id &&
+      !confirm("Diese Ergebnisdatei gehört zu einer anderen Zählliste. Trotzdem übernehmen?")) return;
+  const neu = d.counts.filter(c => !counts[c.art]).length;
+  const ueber = d.counts.length - neu;
+  if (!confirm(`${d.counts.length} Zählungen aus dem Export vom ${new Date(d.exportiert).toLocaleString("de-DE")} übernehmen?` +
+      (ueber ? `\n\n${ueber} davon sind hier schon gezählt und werden durch den Stand aus der Datei ersetzt.` : ""))) return;
+  for (const c of d.counts) counts[c.art] = c;
+  persist();
+  closeMenu();
+  render();
+  toast(`${d.counts.length} Zählungen wiederhergestellt`);
+}
+
 function pickList() {
+  restoreMode = false;
   if (data && Object.keys(counts).length &&
       !confirm("Es gibt bereits Zählungen. Vorher exportieren!\n\nTrotzdem eine andere Zählliste laden? Die bisherigen Zählungen bleiben gespeichert und erscheinen wieder, wenn dieselbe Liste erneut geladen wird.")) return;
   $("fileIn").value = "";
@@ -313,6 +338,12 @@ $("fileIn").addEventListener("change", async e => {
   if (!f) return;
   try {
     const d = JSON.parse(await f.text());
+    if (restoreMode || d.format === "inventur-ergebnis/1") {
+      restoreMode = false;
+      if (!data) throw new Error("Bitte zuerst die Zählliste laden, dann den Zählstand wiederherstellen");
+      restoreCounts(d);
+      return;
+    }
     if (d.format !== "inventur-zaehlliste/1" || !Array.isArray(d.items)) throw new Error("Unbekanntes Dateiformat");
     localStorage.setItem(LS_LIST, JSON.stringify(d));
     closeMenu();
